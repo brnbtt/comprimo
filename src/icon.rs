@@ -3,7 +3,7 @@
 //! - The app icon: a dark rounded tile with a "c" built from seven blocks, the same blocks the
 //!   progress window stacks.
 //! - Right-click menu glyphs: a 2×2 block "size meter" (1–4 blocks filled, smallest to largest
-//!   size) and a sliders glyph for settings, in a light and a dark variant to match the menu.
+//!   size), in a light and a dark variant to match the menu.
 //!
 //! Geometry is laid out in whole pixels for each size, so small icons stay crisp.
 //! This file is also compiled by `build.rs` (to embed the icon in the exe), so it must not use
@@ -102,6 +102,11 @@ pub fn rgba(size: u32) -> Vec<u8> {
     })
 }
 
+/// The app icon at exactly `size` pixels, in the form Windows makes window icons from.
+pub fn window_icon(size: u32) -> Vec<u8> {
+    bmp_entry(size, &rgba(size))
+}
+
 /// A multi-size .ico of the app icon, for Explorer, Apps & Features and the exe itself.
 pub fn ico_bytes() -> Vec<u8> {
     ico(&[16, 20, 24, 32, 40, 48, 64, 256], rgba)
@@ -116,14 +121,12 @@ pub fn ico_bytes() -> Vec<u8> {
 pub enum Glyph {
     /// 2×2 blocks with 1–4 filled.
     Size(u8),
-    Settings,
 }
 
 impl Glyph {
     pub fn file_stem(self) -> String {
         match self {
             Glyph::Size(level) => format!("size{level}"),
-            Glyph::Settings => "settings".into(),
         }
     }
 }
@@ -143,7 +146,6 @@ pub fn meter_filled(level: u8) -> [[bool; 2]; 2] {
 pub fn glyph_rgba(glyph: Glyph, size: u32, light_menu: bool) -> Vec<u8> {
     let ink = if light_menu { 0.10 } else { 0.95 };
     let dim = if light_menu { 0.26 } else { 0.30 };
-    let s = size as f32;
     match glyph {
         Glyph::Size(level) => {
             let (cell, gap, x0, y0) = grid(size, 2, 0.32, 0.105, (false, false));
@@ -157,26 +159,6 @@ pub fn glyph_rgba(glyph: Glyph, size: u32, light_menu: bool) -> Vec<u8> {
                         if rect_sdf(x, y, (bx, by, bx + cell, by + cell), r) <= 0.0 {
                             return (ink, if on { 1.0 } else { dim });
                         }
-                    }
-                }
-                (0.0, 0.0)
-            })
-        }
-        Glyph::Settings => {
-            // Two slider tracks with knobs.
-            let line = (s / 16.0).round().max(1.0);
-            let (left, right) = ((s * 0.1).round(), s - (s * 0.1).round());
-            let rows = [
-                ((s * 0.3).round(), (s * 0.62).floor() + line / 2.0),
-                ((s * 0.7).round() - line, (s * 0.38).floor() + line / 2.0),
-            ];
-            let knob = s * 0.13;
-            raster(size, |x, y| {
-                for &(ty, kx) in &rows {
-                    let ky = ty + line / 2.0;
-                    let d = ((x - kx).powi(2) + (y - ky).powi(2)).sqrt();
-                    if d <= knob || rect_sdf(x, y, (left, ty, right, ty + line), line / 2.0) <= 0.0 {
-                        return (ink, 1.0);
                     }
                 }
                 (0.0, 0.0)
@@ -196,7 +178,7 @@ pub fn glyph_ico(glyph: Glyph, light_menu: bool) -> Vec<u8> {
 fn ico(sizes: &[u32], render: impl Fn(u32) -> Vec<u8>) -> Vec<u8> {
     // Large frames are stored as PNG (supported since Vista), small ones as BMP for compatibility.
     let images: Vec<Vec<u8>> =
-        sizes.iter().map(|&s| if s >= 128 { png(s, &render(s)) } else { bmp_entry(s, &render(s)) }).collect();
+        sizes.iter().map(|&s| if s >= 128 { png(s, s, &render(s)) } else { bmp_entry(s, &render(s)) }).collect();
     let mut out = Vec::new();
     out.extend_from_slice(&[0, 0, 1, 0]);
     out.extend_from_slice(&(sizes.len() as u16).to_le_bytes());
@@ -237,15 +219,15 @@ fn bmp_entry(size: u32, px: &[u8]) -> Vec<u8> {
 }
 
 /// Minimal RGBA PNG encoder.
-fn png(size: u32, px: &[u8]) -> Vec<u8> {
-    let mut raw = Vec::with_capacity(px.len() + size as usize);
-    for row in px.chunks(size as usize * 4) {
+pub fn png(width: u32, height: u32, px: &[u8]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity(px.len() + height as usize);
+    for row in px.chunks(width as usize * 4) {
         raw.push(0); // filter: none
         raw.extend_from_slice(row);
     }
     let mut ihdr = Vec::new();
-    ihdr.extend_from_slice(&size.to_be_bytes());
-    ihdr.extend_from_slice(&size.to_be_bytes());
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
     ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     for (kind, data) in
@@ -280,7 +262,7 @@ mod tests {
     fn icons_render_at_every_size() {
         for s in [16, 20, 24, 32, 48, 256] {
             assert_eq!(rgba(s).len(), (s * s * 4) as usize);
-            for g in [Glyph::Size(1), Glyph::Size(4), Glyph::Settings] {
+            for g in [Glyph::Size(1), Glyph::Size(4)] {
                 let px = glyph_rgba(g, s, false);
                 assert!(px.chunks(4).any(|p| p[3] == 255), "{g:?} at {s}px is empty");
             }
@@ -303,7 +285,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("app.ico"), ico_bytes()).unwrap();
         for light in [false, true] {
-            for g in [Glyph::Size(1), Glyph::Size(2), Glyph::Size(3), Glyph::Size(4), Glyph::Settings] {
+            for g in [Glyph::Size(1), Glyph::Size(2), Glyph::Size(3), Glyph::Size(4)] {
                 let name = format!("{}-{}.ico", if light { "light" } else { "dark" }, g.file_stem());
                 std::fs::write(dir.join(name), glyph_ico(g, light)).unwrap();
             }

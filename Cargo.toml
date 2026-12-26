@@ -10,6 +10,11 @@ repository = "https://github.com/brnbtt/comprimo"
 name = "comprimo"
 path = "src/main.rs"
 
+[features]
+# A copy that lives next to an installed comprimo without touching it: its own folder, registry
+# names and menu entry. Also runs the scripted captures in src/preview.rs.
+preview = []
+
 [dependencies]
 eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts"] }
 serde = { version = "1", features = ["derive"] }
@@ -27,6 +32,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_JobObjects",
     "Win32_System_Memory",
     "Win32_System_Threading",
+    "Win32_UI_HiDpi",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }

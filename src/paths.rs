@@ -1,7 +1,10 @@
 use std::path::{Path, PathBuf};
 
-/// The app's name, used for the install folder, registry keys and window titles.
-pub const APP: &str = "comprimo";
+/// The name people read inside the app's own window.
+pub const NAME: &str = "comprimo";
+
+/// The name Windows knows the app by: install folder, registry keys, right-click menu, window titles.
+pub const APP: &str = if cfg!(feature = "preview") { "comprimo preview" } else { NAME };
 
 fn local_appdata() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
@@ -34,6 +37,11 @@ pub fn legacy_icon_file() -> PathBuf {
 
 pub fn menu_icon_file(glyph: crate::icon::Glyph, light_menu: bool) -> PathBuf {
     icons_dir().join(format!("{}-{}.ico", if light_menu { "light" } else { "dark" }, glyph.file_stem()))
+}
+
+/// Earlier versions had an icon for the menu's "settings" too.
+pub fn legacy_settings_icon_file(light_menu: bool) -> PathBuf {
+    icons_dir().join(if light_menu { "light-settings.ico" } else { "dark-settings.ico" })
 }
 
 pub fn ffmpeg_dir() -> PathBuf {

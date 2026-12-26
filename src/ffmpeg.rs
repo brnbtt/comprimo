@@ -14,6 +14,9 @@ enum Archive {
     SevenZip,
 }
 
+/// The status after the download, while the engine is unpacked and tried out.
+pub const SETTING_UP: &str = "setting up the video engine";
+
 /// Where ffmpeg comes from, tried in order. Only `ffmpeg.exe` is extracted.
 const SOURCES: [(&str, Archive); 3] = [
     // Our own minimal build (a few MB), see ffmpeg-slim/build.sh.
@@ -69,13 +72,14 @@ pub fn download(report: &mut dyn FnMut(Event), cancel: &AtomicBool) -> Result<To
     let target = dir.join("ffmpeg.exe");
 
     let mut errors = Vec::new();
+    let mut offline = true;
     for (url, kind) in &SOURCES {
         report(Event::Status("downloading the video engine · one-time setup".into()));
         report(Event::Stage { stage: Stage::Preparing, attempt: 0 });
         report(Event::Progress(0.0));
         report(Event::Detail(String::new()));
         let result = download_file(url, &archive_path, report, cancel).and_then(|_| {
-            report(Event::Status("setting up the video engine".into()));
+            report(Event::Status(SETTING_UP.into()));
             report(Event::Detail(String::new()));
             let tmp = dir.join("ffmpeg.exe.tmp");
             match kind {
@@ -93,18 +97,26 @@ pub fn download(report: &mut dyn FnMut(Event), cancel: &AtomicBool) -> Result<To
         match result {
             Ok(()) => return Ok(Tools { ffmpeg: target }),
             Err(JobError::Cancelled) => return Err(JobError::Cancelled),
-            Err(JobError::Failed(e)) => errors.push(format!("{url}\n  {e}")),
+            Err(JobError::Offline(e)) => errors.push(format!("{url}\n  {e}")),
+            Err(JobError::Failed(e)) => {
+                offline = false;
+                errors.push(format!("{url}\n  {e}"));
+            }
         }
     }
-    Err(format!(
+    let message = format!(
         "Couldn't download the video engine (ffmpeg). Check your internet connection and try again.\n\n{}",
         errors.join("\n")
-    )
-    .into())
+    );
+    Err(if offline { JobError::Offline(message) } else { JobError::Failed(message) })
 }
 
 fn download_file(url: &str, dest: &Path, report: &mut dyn FnMut(Event), cancel: &AtomicBool) -> Result<(), JobError> {
-    let response = ureq::get(url).call().map_err(|e| e.to_string())?;
+    let response = ureq::get(url).call().map_err(|e| match e {
+        // Someone answered, so the internet is there.
+        ureq::Error::StatusCode(_) => JobError::Failed(e.to_string()),
+        _ => JobError::Offline(e.to_string()),
+    })?;
     let total = response.body().content_length();
     let mut reader = response.into_body().into_with_config().limit(u64::MAX).reader();
     let mut file = File::create(dest)?;
@@ -121,7 +133,7 @@ fn download_file(url: &str, dest: &Path, report: &mut dyn FnMut(Event), cancel: 
         }
         file.write_all(&buf[..n])?;
         done += n as u64;
-        if done - last_report >= 500_000 {
+        if done - last_report >= 100_000 {
             last_report = done;
             match total {
                 Some(t) if t > 0 => {

@@ -70,6 +70,10 @@ pub fn set_enabled(on: bool) {
 }
 
 pub fn play(cue: Cue) {
+    #[cfg(feature = "preview")]
+    if ENABLED.load(Ordering::Relaxed) && crate::preview::note(cue) {
+        return;
+    }
     if ENABLED.load(Ordering::Relaxed)
         && let Some(tx) = SENDER.get()
     {
@@ -86,6 +90,32 @@ pub fn pan_bucket(x: f32) -> i8 {
 /// Shared by the sound and the animation so they stay in sync.
 pub fn scan_step(cols: usize) -> f32 {
     (0.6 / cols.max(1) as f32).clamp(0.012, 0.035)
+}
+
+/// A WAV file of `cues` played at their times (in seconds).
+#[cfg(feature = "preview")]
+pub fn mix_down(cues: &[(f64, Cue)], secs: f64) -> Vec<u8> {
+    let mut mix = vec![0.0f32; (secs * SR as f64) as usize * 2];
+    for &(at, cue) in cues {
+        let start = (at * SR as f64) as usize * 2;
+        for (out, v) in mix.iter_mut().skip(start).zip(render(cue)) {
+            *out += v;
+        }
+    }
+    let bytes = mix.len() as u32 * 2;
+    let mut wav = Vec::with_capacity(44 + bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    for v in [16u32, 1 | 2 << 16, SR, SR * 4, 4 | 16 << 16] {
+        wav.extend_from_slice(&v.to_le_bytes());
+    }
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&bytes.to_le_bytes());
+    for v in mix {
+        wav.extend_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    wav
 }
 
 /// Every cue in a little sequence (`comprimo sounds`), for previewing.

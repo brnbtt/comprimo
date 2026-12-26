@@ -13,9 +13,7 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use windows_sys::Win32::UI::Shell::{DROPFILES, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_YESNO, MessageBoxW,
-};
+use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
 
 const CF_HDROP: u32 = 15;
 
@@ -29,16 +27,36 @@ pub fn error_box(text: &str) {
     }
 }
 
-pub fn info_box(text: &str) {
-    unsafe {
-        MessageBoxW(null_mut(), wide(text).as_ptr(), wide(crate::paths::APP).as_ptr(), MB_ICONINFORMATION);
+/// Windows' own "Animation effects" switch (Settings → Accessibility → Visual effects).
+pub fn animations_enabled() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
+    #[cfg(feature = "preview")]
+    if crate::preview::still() {
+        return false;
     }
+    let mut on: i32 = 1;
+    let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut on as *mut i32 as *mut _, 0) };
+    ok == 0 || on != 0
 }
 
-pub fn confirm(text: &str) -> bool {
+/// Gives the window its icon drawn at the exact sizes Windows asks for at this display scale
+/// (title bar and taskbar), so nothing gets shrunk.
+pub fn set_window_icons(hwnd: *mut core::ffi::c_void) {
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateIconFromResourceEx, ICON_BIG, ICON_SMALL, SM_CXICON, SM_CXSMICON, SendMessageW, WM_SETICON,
+    };
+    const ICON_VERSION: u32 = 0x0003_0000;
     unsafe {
-        MessageBoxW(null_mut(), wide(text).as_ptr(), wide(crate::paths::APP).as_ptr(), MB_YESNO | MB_ICONQUESTION)
-            == IDYES
+        let dpi = GetDpiForWindow(hwnd);
+        for (slot, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+            let size = GetSystemMetricsForDpi(metric, dpi);
+            let bytes = crate::icon::window_icon(size.max(16) as u32);
+            let icon = CreateIconFromResourceEx(bytes.as_ptr(), bytes.len() as u32, 1, ICON_VERSION, size, size, 0);
+            if !icon.is_null() {
+                SendMessageW(hwnd, WM_SETICON, slot as usize, icon as isize);
+            }
+        }
     }
 }
 
@@ -78,13 +96,14 @@ pub fn kill_children_on_exit() {
     }
 }
 
-/// Blends the native title bar into the window: dark caption in our background color,
-/// a hairline border and rounded corners (Windows 11; ignored on older versions).
-pub fn style_title_bar(hwnd: *mut core::ffi::c_void, caption: u8, border: u8, text: u8) {
+/// Blends the native frame into the window: dark caption in our background color, rounded corners
+/// and a hairline border, or none (Windows 11; ignored on older versions).
+pub fn style_frame(hwnd: *mut core::ffi::c_void, caption: u8, border: Option<u8>, text: u8) {
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
     const DARK_MODE: u32 = 20;
     const CORNERS: u32 = 33;
     const BORDER_COLOR: u32 = 34;
+    const NO_BORDER: u32 = 0xFFFF_FFFE;
     const CAPTION_COLOR: u32 = 35;
     const TEXT_COLOR: u32 = 36;
     let rgb = |g: u8| g as u32 | (g as u32) << 8 | (g as u32) << 16;
@@ -93,7 +112,7 @@ pub fn style_title_bar(hwnd: *mut core::ffi::c_void, caption: u8, border: u8, te
     };
     set(DARK_MODE, 1);
     set(CORNERS, 2);
-    set(BORDER_COLOR, rgb(border));
+    set(BORDER_COLOR, border.map_or(NO_BORDER, rgb));
     set(CAPTION_COLOR, rgb(caption));
     set(TEXT_COLOR, rgb(text));
 }

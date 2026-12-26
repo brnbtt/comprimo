@@ -50,6 +50,8 @@ pub enum Event {
 pub enum JobError {
     Cancelled,
     Failed(String),
+    /// The internet couldn't be reached at all.
+    Offline(String),
 }
 
 impl From<String> for JobError {

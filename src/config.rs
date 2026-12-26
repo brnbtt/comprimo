@@ -66,16 +66,16 @@ impl Config {
             preset.mb = clean_mb(preset.mb);
             preset.name = preset.name.trim().to_string();
             if preset.name.is_empty() {
-                preset.name = format!("preset {}", i + 1);
+                preset.name = format!("size {}", i + 1);
             }
         }
         self
     }
 
-    /// First "preset N" name that isn't taken yet.
+    /// First "size N" name that isn't taken yet.
     pub fn next_preset_name(&self) -> String {
         (self.presets.len() + 1..)
-            .map(|n| format!("preset {n}"))
+            .map(|n| format!("size {n}"))
             .find(|name| !self.presets.iter().any(|p| p.name.eq_ignore_ascii_case(name)))
             .unwrap()
     }
@@ -97,7 +97,7 @@ impl Config {
     }
 }
 
-fn clean_mb(mb: f64) -> f64 {
+pub fn clean_mb(mb: f64) -> f64 {
     (mb.clamp(1.0, 100_000.0) * 10.0).round() / 10.0
 }
 

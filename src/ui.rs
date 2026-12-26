@@ -5,22 +5,22 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align, Layout, Margin, RichText, Stroke, Vec2};
+use eframe::egui::{self, Align, Layout, Margin, RichText, Vec2};
 
 use crate::blocks::{self, BlockGrid};
-use crate::config::{Config, MAX_PRESETS, Preset, fmt_mb, human_size};
+use crate::config::{fmt_mb, human_size};
 use crate::encode::{self, Event, JobError, Outcome, Stage};
 use crate::paths::APP;
 use crate::sound::{self, Cue};
 use crate::theme::{self, BG, TEXT, TEXT_2, TEXT_3, light, semibold};
-use crate::{ffmpeg, icon, install, paths, win};
+use crate::{ffmpeg, paths, win};
 
 // ---------------------------------------------------------------------------------------------
 // Background jobs
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Clone)]
-enum Phase<T> {
+pub enum Phase<T> {
     Running,
     Done(T),
     Failed(String),
@@ -28,25 +28,25 @@ enum Phase<T> {
 }
 
 #[derive(Clone)]
-struct Snapshot<T> {
-    status: String,
+pub struct Snapshot<T> {
+    pub status: String,
     detail: String,
     source: String,
-    progress: f32,
+    pub progress: f32,
     stage: Stage,
     attempt: usize,
-    phase: Phase<T>,
+    pub phase: Phase<T>,
 }
 
 /// A job on a worker thread whose progress the UI polls each frame.
-struct Task<T> {
+pub struct Task<T> {
     state: Arc<Mutex<Snapshot<T>>>,
     cancel: Arc<AtomicBool>,
     _worker: JoinHandle<()>,
 }
 
 impl<T: Clone + Send + 'static> Task<T> {
-    fn spawn(
+    pub fn spawn(
         ctx: &egui::Context,
         job: impl FnOnce(&mut dyn FnMut(Event), &AtomicBool) -> Result<T, JobError> + Send + 'static,
     ) -> Self {
@@ -80,7 +80,7 @@ impl<T: Clone + Send + 'static> Task<T> {
                 state.lock().unwrap().phase = match result {
                     Ok(v) => Phase::Done(v),
                     Err(JobError::Cancelled) => Phase::Cancelled,
-                    Err(JobError::Failed(e)) => Phase::Failed(e),
+                    Err(JobError::Failed(e) | JobError::Offline(e)) => Phase::Failed(e),
                 };
                 ctx.request_repaint();
             })
@@ -88,13 +88,13 @@ impl<T: Clone + Send + 'static> Task<T> {
         Task { state, cancel, _worker: worker }
     }
 
-    fn snapshot(&self) -> Snapshot<T> {
+    pub fn snapshot(&self) -> Snapshot<T> {
         self.state.lock().unwrap().clone()
     }
 }
 
 /// Only one video is encoded at a time; extra right-clicks wait their turn.
-fn acquire_queue_lock(report: &mut dyn FnMut(Event)) -> Result<File, JobError> {
+pub fn acquire_queue_lock(report: &mut dyn FnMut(Event)) -> Result<File, JobError> {
     std::fs::create_dir_all(paths::install_dir())?;
     let file = OpenOptions::new().create(true).truncate(false).write(true).open(paths::lock_file())?;
     match file.try_lock() {
@@ -112,30 +112,44 @@ fn acquire_queue_lock(report: &mut dyn FnMut(Event)) -> Result<File, JobError> {
 // Window chrome
 // ---------------------------------------------------------------------------------------------
 
-fn native_options(title: &str, size: [f32; 2]) -> eframe::NativeOptions {
+pub fn native_options(title: &str, size: [f32; 2]) -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(title)
             .with_inner_size(size)
             .with_resizable(false)
             .with_maximize_button(false)
-            .with_icon(egui::IconData { rgba: icon::rgba(64), width: 64, height: 64 }),
+            // An empty icon: [`Chrome`] sets the real ones at the exact sizes.
+            .with_icon(egui::IconData::default()),
         centered: true,
         ..Default::default()
     }
 }
 
-/// Tints the native title bar to match the window, once.
-fn style_chrome(frame: &eframe::Frame, done: &mut bool) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    if *done {
-        return;
-    }
-    *done = true;
-    if let Ok(handle) = frame.window_handle()
-        && let RawWindowHandle::Win32(h) = handle.as_raw()
-    {
-        win::style_title_bar(h.hwnd.get() as *mut _, BG.r(), 34, TEXT_3.r());
+/// The parts of the window Windows draws: frame colors once, icons again at every display scale.
+#[derive(Default)]
+pub struct Chrome {
+    styled: bool,
+    scale: Option<f32>,
+}
+
+impl Chrome {
+    pub fn update(&mut self, ctx: &egui::Context, frame: &eframe::Frame, border: Option<u8>) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
+        if self.styled && self.scale == scale {
+            return;
+        }
+        if let Ok(handle) = frame.window_handle()
+            && let RawWindowHandle::Win32(h) = handle.as_raw()
+        {
+            let hwnd = h.hwnd.get() as *mut _;
+            if !self.styled {
+                win::style_frame(hwnd, BG.r(), border, TEXT_3.r());
+            }
+            win::set_window_icons(hwnd);
+        }
+        (self.styled, self.scale) = (true, scale);
     }
 }
 
@@ -155,11 +169,17 @@ pub fn run_compress(input: PathBuf, target_mb: f64, sounds: bool) -> Result<(), 
     sound::init(sounds);
     let name = input.file_name().unwrap_or_default().to_string_lossy().to_string();
     let title = format!("{APP} — {name}");
+    #[cfg_attr(not(feature = "preview"), expect(unused_mut))]
+    let mut options = native_options(&title, COMPRESS_SIZE);
+    #[cfg(feature = "preview")]
+    crate::preview::window(&mut options);
     eframe::run_native(
         &title,
-        native_options(&title, COMPRESS_SIZE),
+        options,
         Box::new(move |cc| {
             theme::install(&cc.egui_ctx);
+            #[cfg(feature = "preview")]
+            crate::preview::begin(&cc.egui_ctx, COMPRESS_SIZE.into());
             let task = Task::spawn(&cc.egui_ctx, move |report, cancel| {
                 let _lock = acquire_queue_lock(report)?;
                 let tools = ffmpeg::ensure(report, cancel)?;
@@ -170,7 +190,7 @@ pub fn run_compress(input: PathBuf, target_mb: f64, sounds: bool) -> Result<(), 
                 target_mb,
                 task,
                 logo: theme::load_logo(&cc.egui_ctx),
-                styled: false,
+                chrome: Chrome::default(),
                 shown: 0.0,
                 eta: Eta::default(),
                 cues: CueTracker::default(),
@@ -195,7 +215,7 @@ struct CompressApp {
     target_mb: f64,
     task: Task<Outcome>,
     logo: egui::TextureHandle,
-    styled: bool,
+    chrome: Chrome,
     /// Displayed percentage, eased towards the real value.
     shown: f32,
     eta: Eta,
@@ -375,6 +395,11 @@ impl CompressApp {
 }
 
 impl eframe::App for CompressApp {
+    #[cfg(feature = "preview")]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        crate::preview::hook(ctx, raw);
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let s = self.task.snapshot();
         self.cues.update(&s);
@@ -412,8 +437,8 @@ impl eframe::App for CompressApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        style_chrome(frame, &mut self.styled);
         let ctx = ui.ctx().clone();
+        self.chrome.update(&ctx, frame, Some(34));
         let s = self.task.snapshot();
         let dt = ctx.input(|i| i.stable_dt).min(0.1);
         let time = ctx.input(|i| i.time);
@@ -471,7 +496,7 @@ impl eframe::App for CompressApp {
             let landings = ui
                 .horizontal(|ui| {
                     match (&outcome, revealed) {
-                        (Some(o), true) if o.untouched => hero_text(ui, &human_size(o.after), "already small"),
+                        (Some(o), true) if o.untouched => hero_text(ui, &human_size(o.after), "already small enough"),
                         (Some(o), true) => {
                             let saved = 100.0 * (1.0 - o.after as f64 / o.before.max(1) as f64);
                             hero_text(ui, &human_size(o.after), &format!("{saved:.0}% smaller"));
@@ -492,12 +517,9 @@ impl eframe::App for CompressApp {
                         ui,
                         |ui| {
                             theme::check_badge(ui, 18.0, t);
-                            let text = if o.untouched {
-                                format!("already under {} MB", fmt_mb(self.target_mb))
-                            } else {
-                                "saved".into()
-                            };
-                            ui.label(RichText::new(text).size(13.0).color(TEXT));
+                            if !o.untouched {
+                                ui.label(RichText::new("saved").size(13.0).color(TEXT));
+                            }
                         },
                         |ui| {
                             if ui.add(theme::primary("done")).clicked() {
@@ -516,7 +538,7 @@ impl eframe::App for CompressApp {
                     let note = if self.copied {
                         "copied · paste it anywhere with ctrl+v".to_string()
                     } else if o.untouched {
-                        "nothing to do — the original already fits".to_string()
+                        String::new()
                     } else {
                         format!(
                             "{} · from {}",
@@ -559,415 +581,5 @@ impl eframe::App for CompressApp {
                 }
             }
         });
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Settings window
-// ---------------------------------------------------------------------------------------------
-
-const SETUP_WIDTH: f32 = 440.0;
-const ROW_HEIGHT: f32 = 46.0;
-/// Presets visible before the list scrolls.
-const VISIBLE_PRESETS: usize = 6;
-const FOOTER_BUTTON: f32 = 40.0;
-/// How long the "installed ✓" pill stays before the footer settles.
-const DONE_PILL_SECS: f64 = 1.6;
-
-/// Window height for a given number of presets, so it opens at exactly the right size.
-fn setup_height(presets: usize) -> f32 {
-    let rows = presets.min(VISIBLE_PRESETS) as f32 + if presets < MAX_PRESETS { 1.0 } else { 0.0 };
-    SETUP_BASE_HEIGHT + rows * (ROW_HEIGHT + 1.0)
-}
-/// Everything but the preset rows (measured).
-const SETUP_BASE_HEIGHT: f32 = 439.0;
-
-pub fn run_setup() -> Result<(), String> {
-    let cfg = Config::load();
-    sound::init(cfg.sounds);
-    let height = setup_height(cfg.presets.len());
-    let mut options = native_options(APP, [SETUP_WIDTH, height]);
-    options.viewport = options.viewport.with_minimize_button(false);
-    eframe::run_native(
-        APP,
-        options,
-        Box::new(move |cc| {
-            theme::install(&cc.egui_ctx);
-            Ok(Box::new(SetupApp {
-                saved: cfg.clone(),
-                cfg,
-                installed: install::is_installed(),
-                running_installed: paths::running_from_install_dir(),
-                task: None,
-                finished_at: None,
-                message: None,
-                logo: theme::load_logo(&cc.egui_ctx),
-                styled: false,
-                height,
-                changed_at: None,
-                saved_at: None,
-            }))
-        }),
-    )
-    .map_err(|e| e.to_string())
-}
-
-struct SetupApp {
-    cfg: Config,
-    saved: Config,
-    installed: bool,
-    running_installed: bool,
-    task: Option<Task<()>>,
-    /// When the last install/update finished (drives the "installed ✓" pill).
-    finished_at: Option<f64>,
-    /// A one-line note under the footer buttons: (is_error, text).
-    message: Option<(bool, String)>,
-    logo: egui::TextureHandle,
-    styled: bool,
-    height: f32,
-    /// Settings auto-save shortly after the last change.
-    changed_at: Option<f64>,
-    saved_at: Option<f64>,
-}
-
-impl SetupApp {
-    fn start_install(&mut self, ctx: &egui::Context) {
-        self.cfg = self.cfg.clone().normalized();
-        let cfg = self.cfg.clone();
-        self.message = None;
-        self.finished_at = None;
-        self.task = Some(Task::spawn(ctx, move |report, cancel| {
-            report(Event::Status("installing".into()));
-            install::install(&cfg)?;
-            if ffmpeg::find_local().is_none() {
-                let _lock = acquire_queue_lock(report)?;
-                ffmpeg::download(report, cancel)?;
-            }
-            Ok(())
-        }));
-    }
-
-    fn save(&mut self, now: f64) {
-        let cfg = self.cfg.clone().normalized();
-        let result = cfg
-            .save()
-            .map_err(|e| e.to_string())
-            .and_then(|_| install::register_menu(&paths::installed_exe(), &cfg).map_err(|e| e.to_string()));
-        match result {
-            Ok(()) => {
-                self.saved = self.cfg.clone();
-                self.saved_at = Some(now);
-                self.message = None;
-                sound::play(Cue::Save);
-            }
-            Err(e) => {
-                sound::play(Cue::Error);
-                self.message = Some((true, format!("couldn't save: {e}")));
-            }
-        }
-    }
-
-    fn header(&self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            theme::logo_with_shadow(ui, &self.logo, 52.0);
-            ui.add_space(10.0);
-            ui.vertical(|ui| {
-                ui.add_space(4.0);
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new(APP).size(25.0).family(semibold()).color(TEXT));
-                ui.label(RichText::new("compress any video to the size you need").size(13.0).color(TEXT_2));
-            });
-        });
-    }
-
-    /// One row of a group: glyph, `left`, and `right` aligned right, all vertically centered.
-    fn row(
-        ui: &mut egui::Ui,
-        glyph: impl FnOnce(&mut egui::Ui),
-        left: impl FnOnce(&mut egui::Ui),
-        right: impl FnOnce(&mut egui::Ui),
-    ) {
-        ui.allocate_ui_with_layout(
-            Vec2::new(ui.available_width(), ROW_HEIGHT),
-            Layout::left_to_right(Align::Center),
-            |ui| {
-                ui.set_height(ROW_HEIGHT);
-                glyph(ui);
-                ui.add_space(12.0);
-                left(ui);
-                ui.with_layout(Layout::right_to_left(Align::Center), right);
-            },
-        );
-    }
-
-    fn glyph(glyph: theme::RowGlyph) -> impl FnOnce(&mut egui::Ui) {
-        move |ui| theme::row_glyph(ui, glyph, theme::glyph_ink())
-    }
-
-    fn settings(&mut self, ui: &mut egui::Ui) {
-        let levels = self.cfg.size_levels();
-        theme::caption(ui, "right-click menu");
-        theme::group(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            Self::row(
-                ui,
-                Self::glyph(theme::RowGlyph::Meter(levels[0])),
-                |ui| {
-                    ui.label(RichText::new("default").color(TEXT));
-                },
-                |ui| {
-                    theme::size_stepper(ui, &mut self.cfg.default_mb);
-                },
-            );
-            let mut remove = None;
-            let list_height = (ROW_HEIGHT + 1.0) * VISIBLE_PRESETS as f32;
-            egui::ScrollArea::vertical().max_height(list_height).auto_shrink([false, true]).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for (i, preset) in self.cfg.presets.iter_mut().enumerate() {
-                    theme::hairline(ui);
-                    let area = egui::Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), ROW_HEIGHT));
-                    let hovered = ui.rect_contains_pointer(area);
-                    let level = levels.get(i + 1).copied().unwrap_or(2);
-                    Self::row(
-                        ui,
-                        |ui| {
-                            // While hovered, the glyph turns into a remove button.
-                            if hovered {
-                                if theme::remove_glyph(ui).clicked() {
-                                    remove = Some(i);
-                                }
-                            } else {
-                                theme::row_glyph(ui, theme::RowGlyph::Meter(level), theme::glyph_ink());
-                            }
-                        },
-                        |ui| {
-                            let r = ui.add(
-                                egui::TextEdit::singleline(&mut preset.name)
-                                    .frame(egui::Frame::NONE)
-                                    .text_color(TEXT)
-                                    .hint_text("name")
-                                    .char_limit(40)
-                                    .margin(Margin::ZERO)
-                                    .align(egui::Align2::LEFT_CENTER)
-                                    .min_size(Vec2::new(0.0, 28.0))
-                                    .desired_width(140.0),
-                            );
-                            if r.hovered() || r.has_focus() {
-                                ui.painter().rect_stroke(
-                                    r.rect.expand2(Vec2::new(7.0, 0.0)),
-                                    6,
-                                    Stroke::new(1.0, if r.has_focus() { theme::BORDER_STRONG } else { theme::BORDER }),
-                                    egui::StrokeKind::Outside,
-                                );
-                            }
-                        },
-                        |ui| {
-                            theme::size_stepper(ui, &mut preset.mb);
-                        },
-                    );
-                }
-            });
-            if let Some(i) = remove {
-                self.cfg.presets.remove(i);
-            }
-            if self.cfg.presets.len() < MAX_PRESETS {
-                theme::hairline(ui);
-                if theme::action_row(ui, ROW_HEIGHT, theme::RowGlyph::Plus, "add preset").clicked() {
-                    let name = self.cfg.next_preset_name();
-                    let mb = self.cfg.presets.last().map(|p| p.mb * 2.0).unwrap_or(10.0).min(1000.0);
-                    self.cfg.presets.push(Preset { name, mb });
-                }
-            }
-        });
-
-        ui.add_space(16.0);
-        theme::caption(ui, "feel");
-        theme::group(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            Self::row(
-                ui,
-                Self::glyph(theme::RowGlyph::Sound),
-                |ui| {
-                    ui.label(RichText::new("haptics").color(TEXT));
-                    ui.label(RichText::new("tactile sounds while compressing").size(12.0).color(TEXT_3));
-                },
-                |ui| {
-                    if theme::toggle(ui, &mut self.cfg.sounds).changed() {
-                        if self.cfg.sounds {
-                            sound::set_enabled(true);
-                            sound::play(Cue::ToggleOn);
-                        } else {
-                            sound::play(Cue::ToggleOff);
-                            sound::set_enabled(false);
-                        }
-                    }
-                },
-            );
-        });
-    }
-
-    /// Fixed-height footer: a 40 pt action row and one line of status underneath. Every state
-    /// (install button, progress, done, installed) uses the same space, so the window never jumps.
-    fn footer(&mut self, ui: &mut egui::Ui, snapshot: Option<&Snapshot<()>>, now: f64) {
-        let ctx = ui.ctx().clone();
-        let mut note: (bool, String) = (false, String::new());
-
-        if let Some(s) = snapshot {
-            let progress = (s.progress > 0.0).then_some(s.progress);
-            let shown = progress.map(|p| ctx.animate_value_with_time(egui::Id::unique("install-progress"), p, 0.25));
-            let label = match progress {
-                Some(p) => format!("{} · {:.0}%", short_status(&s.status), p * 100.0),
-                None => short_status(&s.status).to_string(),
-            };
-            theme::progress_pill(ui, FOOTER_BUTTON, shown, &label, now);
-            note.1 = if s.detail.is_empty() { "one moment".into() } else { s.detail.clone() };
-            ctx.request_repaint_after(Duration::from_millis(16));
-        } else if let Some(t) = self.finished_at.filter(|t| now - t < DONE_PILL_SECS) {
-            theme::done_pill(ui, FOOTER_BUTTON, "installed", ((now - t) / 0.45) as f32);
-            ctx.request_repaint_after(Duration::from_millis(16));
-        } else if !self.installed {
-            if ui.add_sized([ui.available_width(), FOOTER_BUTTON], theme::primary(&format!("install {APP}"))).clicked()
-            {
-                self.start_install(&ctx);
-            }
-            note.1 = "adds it to the right-click menu of your videos · no admin needed".into();
-        } else {
-            let (mut uninstall, mut update) = (false, false);
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), FOOTER_BUTTON),
-                Layout::left_to_right(Align::Center),
-                |ui| {
-                    uninstall = ui.add(theme::ghost("uninstall")).clicked();
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if self.running_installed {
-                            ui.label(RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).size(12.0).color(TEXT_3));
-                        } else {
-                            update = ui.add(theme::secondary("update installed copy")).clicked();
-                        }
-                    });
-                },
-            );
-            if update {
-                self.start_install(&ctx);
-            }
-            if uninstall && win::confirm(&format!("Remove {APP} from this computer?")) {
-                install::uninstall();
-                win::info_box(&format!("{APP} has been removed."));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-            note.1 = match (self.cfg != self.saved, self.saved_at) {
-                (true, _) => "saving…".into(),
-                (false, Some(t)) if now - t < 2.5 => "saved".into(),
-                _ => "changes save automatically".into(),
-            };
-        }
-        if snapshot.is_none()
-            && let Some(m) = &self.message
-        {
-            note = m.clone();
-        }
-
-        ui.add_space(6.0);
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 16.0), egui::Sense::hover());
-        let color = if note.0 { TEXT } else { TEXT_3 };
-        let font = egui::FontId::proportional(12.0);
-        let galley = ui.painter().layout(note.1.clone(), font, color, f32::INFINITY);
-        let fits = galley.size().x <= rect.width();
-        let text = if fits {
-            note.1.clone()
-        } else {
-            // Long errors: keep one line here, the full text is in the tooltip.
-            let mut t: String = note.1.lines().next().unwrap_or_default().chars().take(64).collect();
-            t.push('…');
-            t
-        };
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), color);
-        if !fits {
-            response.on_hover_text(&note.1);
-        }
-    }
-}
-
-/// Footer pill label for a task status ("downloading the video engine · one-time setup" → "downloading the video engine").
-fn short_status(status: &str) -> &str {
-    status.split(" · ").next().unwrap_or(status)
-}
-
-impl eframe::App for SetupApp {
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        style_chrome(frame, &mut self.styled);
-        let ctx = ui.ctx().clone();
-        let now = ctx.input(|i| i.time);
-
-        // Debug builds: `COMPRIMO_TEST_INSTALL=1` runs the install flow on start (for screenshots).
-        #[cfg(debug_assertions)]
-        if self.task.is_none()
-            && self.finished_at.is_none()
-            && self.message.is_none()
-            && std::env::var_os("COMPRIMO_TEST_INSTALL").is_some()
-            && now > 0.5
-        {
-            self.start_install(&ctx);
-        }
-
-        let snapshot = self.task.as_ref().map(|t| t.snapshot());
-        if let Some(s) = &snapshot {
-            match &s.phase {
-                Phase::Running => {}
-                Phase::Done(()) => {
-                    self.installed = true;
-                    self.saved = self.cfg.clone();
-                    self.task = None;
-                    self.finished_at = Some(now);
-                    sound::play(Cue::Installed);
-                    self.message = Some((false, install::where_to_find()));
-                }
-                Phase::Failed(e) => {
-                    sound::play(Cue::Error);
-                    self.message = Some((true, e.clone()));
-                    self.task = None;
-                }
-                Phase::Cancelled => self.task = None,
-            }
-        }
-        let busy = self.task.is_some();
-
-        // Auto-save (once installed) a moment after the last change, but not mid-drag.
-        if self.installed && !busy && self.cfg != self.saved {
-            let since = *self.changed_at.get_or_insert(now);
-            if now - since > 0.6 && !ctx.egui_is_using_pointer() {
-                self.changed_at = None;
-                self.save(now);
-            } else {
-                ctx.request_repaint_after(Duration::from_millis(100));
-            }
-        } else {
-            self.changed_at = None;
-        }
-        if self.saved_at.is_some_and(|t| now - t < 2.6) {
-            ctx.request_repaint_after(Duration::from_millis(200));
-        }
-
-        let running = if busy { snapshot.as_ref() } else { None };
-        let content = panel()
-            .show(ui, |ui| {
-                theme::top_glow(ui);
-                let top = ui.cursor().top();
-                ui.add_space(2.0);
-                self.header(ui);
-                ui.add_space(24.0);
-                ui.add_enabled_ui(!busy, |ui| self.settings(ui));
-                ui.add_space(20.0);
-                self.footer(ui, running, now);
-                ui.cursor().top() - top
-            })
-            .inner;
-
-        // Fit the window to its content (presets can be added and removed).
-        let wanted = (content + 2.0 * 22.0 - 8.0).round();
-        if (wanted - self.height).abs() > 1.0 {
-            self.height = wanted;
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(SETUP_WIDTH, wanted)));
-        }
     }
 }

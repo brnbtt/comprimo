@@ -7,8 +7,12 @@ mod ffmpeg;
 mod gpu;
 mod icon;
 mod install;
+mod motion;
 mod paths;
+#[cfg(feature = "preview")]
+mod preview;
 mod probe;
+mod settings;
 mod sound;
 mod theme;
 mod ui;
@@ -18,6 +22,7 @@ use std::path::PathBuf;
 
 use config::Config;
 use paths::APP;
+use settings::Start;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -28,26 +33,20 @@ fn main() {
     }
 
     let result = match args.first().map(String::as_str) {
-        None | Some("settings") => ui::run_setup(),
+        None | Some("settings") => settings::run(Start::Settings),
         Some("compress") => compress(&args[1..]),
         Some("sounds") => {
             sound::demo();
             Ok(())
         }
-        Some("install") => install::install(&Config::load()).map(|_| {
-            if !quiet {
-                win::info_box(&format!("{APP} is installed. Right-click any video → {APP}."));
-            }
-        }),
-        Some("uninstall") => {
-            if quiet || win::confirm(&format!("Remove {APP} from this computer?")) {
-                install::uninstall();
-                if !quiet {
-                    win::info_box(&format!("{APP} has been removed."));
-                }
-            }
+        Some("install") if quiet => install::install(&Config::load()).map_err(|e| install::plain_words(&e)),
+        Some("install") => settings::run(Start::Install),
+        Some("uninstall") if quiet => {
+            install::uninstall();
+            install::finish_uninstall();
             Ok(())
         }
+        Some("uninstall") => settings::run(Start::Uninstall),
         Some(other) => Err(format!(
             "Unknown command: {other}\n\nUsage:\n  {APP} [settings]\n  {APP} compress [--size MB] <video>\n  {APP} install [--quiet]\n  {APP} uninstall [--quiet]"
         )),
