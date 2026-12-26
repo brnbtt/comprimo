@@ -6,6 +6,7 @@
 //! 500  shot C:\out\everyday.png
 //! 600  move 404 69
 //! 700  click 404 69
+//! 750  glide 200 300 400   (the pointer travels there in 400 ms)
 //! 900  key Tab
 //! 1000 text 12,5
 //! 2000 quit
@@ -32,6 +33,8 @@ struct Script {
     frame: u64,
     now: f64,
     pointer: Pos2,
+    /// Where the pointer is heading: from, to, start and seconds.
+    glide: Option<(Pos2, Pos2, f64, f64)>,
     cues: Vec<(f64, Cue)>,
     folder: PathBuf,
 }
@@ -79,6 +82,7 @@ pub fn begin(ctx: &egui::Context, size: Vec2) {
         frame: 0,
         now: 0.0,
         pointer: Pos2::new(-1.0, -1.0),
+        glide: None,
         cues: Vec::new(),
         folder,
     });
@@ -109,6 +113,14 @@ pub fn hook(ctx: &egui::Context, raw: &mut egui::RawInput) {
     s.now = raw.time.unwrap_or(s.now);
     raw.focused = true;
     raw.events.retain(|e| !matches!(e, Event::PointerMoved(_) | Event::PointerGone | Event::WindowFocused(_)));
+    if let Some((from, to, start, secs)) = s.glide {
+        let t = ((s.now - start) / secs).clamp(0.0, 1.0) as f32;
+        s.pointer = from.lerp(to, t * t * (3.0 - 2.0 * t));
+        raw.events.push(Event::PointerMoved(s.pointer));
+        if t >= 1.0 {
+            s.glide = None;
+        }
+    }
     let due = s.steps.iter().take_while(|(ms, _)| *ms as f64 / 1000.0 <= s.now).count();
     let button = |pos, pressed| Event::PointerButton {
         pos,
@@ -127,6 +139,10 @@ pub fn hook(ctx: &egui::Context, raw: &mut egui::RawInput) {
             "move" => {
                 s.pointer = point();
                 raw.events.push(Event::PointerMoved(s.pointer));
+            }
+            "glide" => {
+                let ms = rest.split_whitespace().nth(2).and_then(|v| v.parse::<f64>().ok()).unwrap_or(300.0);
+                s.glide = Some((s.pointer, point(), s.now, ms / 1000.0));
             }
             "down" => raw.events.push(button(s.pointer, true)),
             "up" => raw.events.push(button(s.pointer, false)),
@@ -164,6 +180,24 @@ pub fn hook(ctx: &egui::Context, raw: &mut egui::RawInput) {
     }
     drop(lock);
     ctx.request_repaint();
+}
+
+/// Recordings show where the pointer is.
+pub fn pointer(ctx: &egui::Context) {
+    let lock = SCRIPT.lock().unwrap();
+    let Some(s) = lock.as_ref().filter(|s| s.record.is_some()) else { return };
+    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("pointer"));
+    let arrow = [(0.0, 0.0), (0.0, 16.0), (4.0, 12.3), (6.6, 18.0), (9.0, 17.0), (6.5, 11.4), (11.6, 11.4)];
+    let points: Vec<Pos2> = arrow.iter().map(|&(x, y)| s.pointer + Vec2::new(x, y)).collect();
+    let painter = ctx.layer_painter(layer);
+    // Two convex halves, then the outline.
+    let half = |i: [usize; 4]| {
+        egui::Shape::convex_polygon(i.map(|i| points[i]).to_vec(), egui::Color32::WHITE, egui::Stroke::NONE)
+    };
+    painter.add(half([0, 1, 2, 5]));
+    painter.add(half([0, 2, 5, 6]));
+    painter.add(half([2, 3, 4, 5]));
+    painter.add(egui::Shape::closed_line(points, egui::Stroke::new(1.0, egui::Color32::BLACK)));
 }
 
 fn png(image: &egui::ColorImage) -> Vec<u8> {

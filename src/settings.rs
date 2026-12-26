@@ -59,7 +59,7 @@ const BLOCK_OFF: Color32 = Color32::from_rgb(0x33, 0x33, 0x35);
 const BLOCK_ASLEEP: Color32 = Color32::from_rgb(0x5a, 0x5a, 0x5c);
 
 const HOVER_SECS: f32 = 0.14;
-const FADE_SECS: f64 = 0.2;
+const FADE_SECS: f64 = 0.24;
 /// How long "put it back" stays after removing a size.
 const UNDO_SECS: f64 = 7.0;
 
@@ -660,7 +660,7 @@ impl SettingsApp {
     fn top(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let bar = Rect::from_min_max(Pos2::ZERO, pos2(WIDTH, TOP));
-        if ui.interact(bar, Id::unique("move window"), Sense::drag()).drag_started_by(egui::PointerButton::Primary) {
+        if ui.interact(bar, Id::unique("move window"), Sense::DRAG).drag_started_by(egui::PointerButton::Primary) {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
 
@@ -764,6 +764,8 @@ impl SettingsApp {
                     let name = elide(ui, &r.preset.name, &font(14.0, false), 202.0);
                     text(ui, 52.0, y, Align::Min, &name, &font(14.0, false), gray(0xd8));
                     number(ui, y, &fmt_mb(r.preset.mb));
+                    step_sign(ui, 264.0, y, false, QUIET);
+                    step_sign(ui, 396.0, y, true, QUIET);
                 });
             }
         }
@@ -827,10 +829,7 @@ impl SettingsApp {
             };
             ui.painter().rect_filled(rect, 4, fill);
             let ink = blend(QUIET, WHITE, hot);
-            bar(ui, pos2(x + 14.0, y), vec2(10.0, 1.5), ink);
-            if up {
-                bar(ui, pos2(x + 14.0, y), vec2(1.5, 10.0), ink);
-            }
+            step_sign(ui, x, y, up, ink);
             self.ring(ui, &r, rect);
             if r.clicked() {
                 *self.mb(i) = step_size(*self.mb(i), up);
@@ -1013,15 +1012,15 @@ impl SettingsApp {
         text(ui, x, y, side, label, &font, color);
         let line = pos2(rect.center().x, y + 9.0);
         bar(ui, line, vec2(w, 1.0), color.gamma_multiply(hot));
-        self.ring(ui, &r, rect.expand(2.0));
+        self.ring(ui, &r, rect.expand2(vec2(5.0, 1.0)));
         r.clicked()
     }
 
     fn bottom(&mut self, ui: &mut Ui, now: f64) {
-        // The line of text: one fades out as the next fades in.
+        // The line of text: one fades out, then the next fades in.
         let t = self.ramp(self.message.2, FADE_SECS, now);
         let (new, old) = (self.message.0.clone(), self.message.1.clone());
-        for (words, alpha, footer) in [(old, 1.0 - 2.0 * t, self.footer.1), (new, t, self.footer.0)] {
+        for (words, alpha, footer) in [(old, 1.0 - 2.0 * t, self.footer.1), (new, 2.0 * t - 1.0, self.footer.0)] {
             if alpha <= 0.0 || words.is_empty() {
                 continue;
             }
@@ -1041,10 +1040,11 @@ impl SettingsApp {
 
         let t = self.ramp(self.footer.2, FADE_SECS, now);
         let (new, old) = (self.footer.0, self.footer.1);
-        if t < 1.0 {
-            self.draw_footer(ui, old, 1.0 - t, false, now);
+        if t < 0.5 {
+            self.draw_footer(ui, old, 1.0 - 2.0 * t, false, now);
         }
-        self.draw_footer(ui, new, t, true, now);
+        // Not visible yet at first, but there for the keyboard.
+        self.draw_footer(ui, new, (2.0 * t - 1.0).max(0.0), true, now);
     }
 
     fn draw_footer(&mut self, ui: &mut Ui, kind: Footer, alpha: f32, enabled: bool, now: f64) {
@@ -1258,6 +1258,15 @@ fn bar(ui: &Ui, center: Pos2, size: Vec2, color: Color32) {
     ui.painter().rect_filled(Rect::from_min_size(snap(ui, center - size / 2.0), size), 0, color);
 }
 
+/// The − or + of a 28-point button whose left edge is `x`.
+fn step_sign(ui: &Ui, x: f32, y: f32, up: bool, color: Color32) {
+    let center = pos2(x + 14.0, y);
+    bar(ui, center, vec2(10.0, 1.5), color);
+    if up {
+        bar(ui, center, vec2(1.5, 10.0), color);
+    }
+}
+
 fn cross(ui: &Ui, c: Pos2, width: f32, color: Color32) {
     let d = 4.5;
     for (a, b) in [((-d, -d), (d, d)), ((-d, d), (d, -d))] {
@@ -1272,7 +1281,8 @@ fn underline_field(ui: &Ui, area: Rect) {
 
 fn press(ui: &Ui, rect: Rect, id: Id, enabled: bool) -> Response {
     if !enabled {
-        return ui.interact(rect, id.with("off"), Sense::hover());
+        // Nowhere, so it doesn't light up under the pointer either.
+        return ui.interact(Rect::NOTHING, id.with("off"), Sense::hover());
     }
     ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -1342,7 +1352,6 @@ impl eframe::App for SettingsApp {
         self.arrange(now);
 
         let enabled = !self.asking() && self.step != Step::Busy;
-        self.top(ui);
         let fade = if self.step == Step::Gone { 1.0 - self.ramp(self.step_at, 0.25, now) } else { 1.0 };
         if fade > 0.0 {
             ui.scope(|ui| {
@@ -1372,6 +1381,10 @@ impl eframe::App for SettingsApp {
         if self.step == Step::Gone {
             self.gone(ui, now);
         }
+        // Last, so the keyboard gets to the settings before the close button.
+        self.top(ui);
+        #[cfg(feature = "preview")]
+        crate::preview::pointer(&ctx);
 
         if let Some(id) = self.focus.take() {
             ctx.memory_mut(|m| m.request_focus(id));
