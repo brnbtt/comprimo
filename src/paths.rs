@@ -4,7 +4,14 @@ use std::path::{Path, PathBuf};
 pub const NAME: &str = "comprimo";
 
 /// The name Windows knows the app by: install folder, registry keys, right-click menu.
-pub const APP: &str = if cfg!(feature = "preview") { "comprimo preview" } else { NAME };
+///
+/// Previews have their own, so they never touch an installed comprimo. Set `COMPRIMO_PREVIEW_NAME`
+/// while building for one that doesn't touch other previews either.
+pub const APP: &str = match (cfg!(feature = "preview"), option_env!("COMPRIMO_PREVIEW_NAME")) {
+    (false, _) => NAME,
+    (true, Some(name)) => name,
+    (true, None) => "comprimo preview",
+};
 
 fn local_appdata() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")

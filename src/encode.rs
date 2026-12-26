@@ -52,6 +52,8 @@ pub enum JobError {
     Failed(String),
     /// The internet couldn't be reached at all.
     Offline(String),
+    /// A download started, then stopped for good.
+    Stalled(String),
 }
 
 impl From<String> for JobError {

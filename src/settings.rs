@@ -58,6 +58,8 @@ const BLOCK_OFF: Color32 = Color32::from_rgb(0x33, 0x33, 0x35);
 /// Blocks and switches before comprimo is installed.
 const BLOCK_ASLEEP: Color32 = Color32::from_rgb(0x5a, 0x5a, 0x5c);
 
+const GETTING_ENGINE: &str = "Getting the video engine";
+
 const HOVER_SECS: f32 = 0.14;
 const FADE_SECS: f64 = 0.24;
 /// How long "put it back" stays after removing a size.
@@ -355,7 +357,7 @@ impl SettingsApp {
         self.just_updated = updating;
         self.problem = None;
         let message = match (ffmpeg::find_local().is_none(), updating) {
-            (true, _) => "Getting the video engine",
+            (true, _) => GETTING_ENGINE,
             (false, true) => "Updating",
             (false, false) => "Installing",
         };
@@ -366,6 +368,9 @@ impl SettingsApp {
                 ffmpeg::download(report, cancel).map_err(|e| match e {
                     JobError::Offline(_) => {
                         JobError::Failed(format!("No internet. {NAME} needs it once, to get its video engine."))
+                    }
+                    JobError::Stalled(_) => {
+                        JobError::Failed("The download stopped. Check your internet, then try again.".into())
                     }
                     JobError::Failed(_) => {
                         JobError::Failed("The video engine didn’t arrive in one piece. Try again in a minute.".into())
@@ -388,8 +393,11 @@ impl SettingsApp {
         let failure = match snapshot.phase {
             Phase::Running => {
                 // Behind by a tenth of a second at most. Straight back when the next source starts over.
-                if snapshot.status == ffmpeg::SETTING_UP {
-                    job.message = "Setting up the video engine";
+                match snapshot.status.as_str() {
+                    ffmpeg::DOWNLOADING => job.message = GETTING_ENGINE,
+                    ffmpeg::RETRYING => job.message = "The download stopped. Trying again",
+                    ffmpeg::SETTING_UP => job.message = "Setting up the video engine",
+                    _ => {}
                 }
                 let real = snapshot.progress;
                 let shown = if real < job.shown { real } else { job.shown + (real - job.shown) * (dt * 25.0).min(1.0) };
@@ -1399,6 +1407,10 @@ impl eframe::App for SettingsApp {
         if self.step == Step::Gone {
             install::finish_uninstall();
             return;
+        }
+        // Closing the window while installing stops it.
+        if let Some(job) = &self.job {
+            job.task.stop();
         }
         // Closed before the last change was saved.
         if let Some((field, text)) = self.typing.take() {

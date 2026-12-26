@@ -80,12 +80,21 @@ impl<T: Clone + Send + 'static> Task<T> {
                 state.lock().unwrap().phase = match result {
                     Ok(v) => Phase::Done(v),
                     Err(JobError::Cancelled) => Phase::Cancelled,
-                    Err(JobError::Failed(e) | JobError::Offline(e)) => Phase::Failed(e),
+                    Err(JobError::Failed(e) | JobError::Offline(e) | JobError::Stalled(e)) => Phase::Failed(e),
                 };
                 ctx.request_repaint();
             })
         };
         Task { state, cancel, _worker: worker }
+    }
+
+    /// Cancels, and gives the job a moment to clean up after itself.
+    pub fn stop(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        let start = Instant::now();
+        while matches!(self.snapshot().phase, Phase::Running) && start.elapsed() < Duration::from_secs(1) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     pub fn snapshot(&self) -> Snapshot<T> {

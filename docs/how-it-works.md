@@ -98,6 +98,10 @@ comprimo uses only `ffmpeg.exe`. On install it downloads, in order:
 2. **gyan.dev's essentials build** (`.7z`, about 34 MB) as a fallback.
 3. **BtbN's build** (about 200 MB) as a last resort.
 
+If nothing at all arrives for 10 seconds, or the connection drops, the download picks up where it stopped (or
+starts over if the server can't resume). After two retries without getting further it says so and lets you
+try again. There's no limit on the total time, so a slow download that keeps moving is never cut off.
+
 If you already have an ffmpeg with libx264 on your `PATH`, it's used when comprimo's own copy is
 missing.
 
@@ -154,6 +158,8 @@ registry names and right-click entry ("comprimo preview"), and uninstalls like t
 ```
 cargo build --release --features preview
 ```
+
+Set `COMPRIMO_PREVIEW_NAME` while building to give it another name, so two previews can live side by side.
 
 The slim ffmpeg is built on Linux (or WSL) with mingw-w64:
 
