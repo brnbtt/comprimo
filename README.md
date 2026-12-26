@@ -32,7 +32,7 @@ nowhere else.
 
 1. **[Download comprimo.exe](https://github.com/brnbtt/comprimo/releases/latest/download/comprimo.exe)**
    (about 6 MB).
-2. Open it and press **install**. No admin rights needed, and it takes a couple of seconds.
+2. Open it and press **install**. No admin rights needed, and it only takes a moment.
 3. That's it. You can delete the file you downloaded.
 
 > [!NOTE]
@@ -72,7 +72,8 @@ folder.
 ## Make it yours
 
 Open **settings** from the right-click menu to change the default size and to add, rename, resize
-or remove your own sizes (up to 14). Changes save by themselves.
+or remove your own sizes (up to 14). Changes save by themselves, and a size you removed by mistake can
+be put back. The window always stays the same size and fits small laptop screens.
 
 <p align="center">
   <img src="docs/images/settings.png" width="400" alt="The comprimo settings window">
@@ -114,7 +115,8 @@ already small enough, it just tells you so.
 <summary><b>Does it need the internet?</b></summary>
 <br>
 Only once, during install, to download its video engine (about 7 MB, from this GitHub project).
-After that it works completely offline.
+After that it works completely offline. If your connection drops halfway, the download picks up where it
+stopped, or tells you so you can try again.
 </details>
 
 <details>
@@ -127,8 +129,8 @@ file stays under the limit whichever way a website or app counts.
 <details>
 <summary><b>How do I uninstall it?</b></summary>
 <br>
-Go to <b>Settings → Apps → Installed apps → comprimo → Uninstall</b>, or press <b>uninstall</b> in
-comprimo's settings. It removes everything, including the right-click entries.
+Press <b>uninstall</b> in comprimo's settings, or go to <b>Settings → Apps → Installed apps → comprimo →
+Uninstall</b>. It removes everything, including the right-click entries.
 </details>
 
 ## Under the hood

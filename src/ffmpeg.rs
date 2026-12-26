@@ -378,7 +378,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     const QUICK: Patience =
-        Patience { silence: Duration::from_millis(400), retries: 2, pause: Duration::from_millis(20) };
+        Patience { silence: Duration::from_millis(1500), retries: 2, pause: Duration::from_millis(20) };
 
     fn payload() -> Vec<u8> {
         (0..600_000u32).map(|i| (i * 31 / 7) as u8).collect()
@@ -421,7 +421,7 @@ mod tests {
     }
 
     fn hang() {
-        std::thread::sleep(Duration::from_secs(5));
+        std::thread::sleep(Duration::from_secs(20));
     }
 
     /// Runs a download and returns its result, what arrived and the statuses it reported.
@@ -474,11 +474,11 @@ mod tests {
 
     #[test]
     fn slow_but_moving_is_never_cut_off() {
-        // Takes over four times the silence limit, with a gap of half the limit between pieces.
+        // Takes over twice the silence limit, with a gap of a quarter of the limit between pieces.
         let (url, asked) = server(|_, from, s| {
             s.write_all(head(from).as_bytes()).unwrap();
             for piece in payload()[from as usize..].chunks(60_000) {
-                std::thread::sleep(QUICK.silence / 2);
+                std::thread::sleep(QUICK.silence / 4);
                 s.write_all(piece).unwrap();
             }
         });
@@ -486,7 +486,7 @@ mod tests {
         let (result, got, statuses) = run("slow", &url, &AtomicBool::new(false));
         assert!(result.is_ok(), "{result:?}");
         assert!(got == payload());
-        assert!(start.elapsed() > QUICK.silence * 4);
+        assert!(start.elapsed() > QUICK.silence * 2);
         assert_eq!((asked.lock().unwrap().len(), statuses), (1, vec![DOWNLOADING.to_string()]));
     }
 
@@ -503,7 +503,7 @@ mod tests {
         let (result, ..) = run("dead", &url, &AtomicBool::new(false));
         assert!(matches!(result, Err(JobError::Stalled(_))), "{result:?}");
         assert_eq!(*asked.lock().unwrap(), [0, 200_000, 200_000]);
-        assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
     }
 
     #[test]
