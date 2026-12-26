@@ -11,7 +11,7 @@ use eframe::egui::{
 use crate::config::{Config, MAX_PRESETS, Preset, clean_mb, fmt_mb};
 use crate::encode::JobError;
 use crate::motion::{Glide, SETTLE};
-use crate::paths::{self, APP, NAME};
+use crate::paths::{self, NAME};
 use crate::sound::{self, Cue};
 use crate::theme::{self, BG, blend, semibold};
 use crate::ui::{Chrome, Phase, Task, acquire_queue_lock, native_options};
@@ -226,12 +226,12 @@ impl Job {
 pub fn run(start: Start) -> Result<(), String> {
     let cfg = Config::load();
     sound::init(cfg.sounds);
-    let mut options = native_options(APP, [WIDTH, HEIGHT]);
+    let mut options = native_options(NAME, [WIDTH, HEIGHT]);
     options.viewport = options.viewport.with_minimize_button(false).with_decorations(false);
     #[cfg(feature = "preview")]
     crate::preview::window(&mut options);
     eframe::run_native(
-        APP,
+        NAME,
         options,
         Box::new(move |cc| {
             theme::install(&cc.egui_ctx);

@@ -10,7 +10,7 @@ use eframe::egui::{self, Align, Layout, Margin, RichText, Vec2};
 use crate::blocks::{self, BlockGrid};
 use crate::config::{fmt_mb, human_size};
 use crate::encode::{self, Event, JobError, Outcome, Stage};
-use crate::paths::APP;
+use crate::paths::NAME;
 use crate::sound::{self, Cue};
 use crate::theme::{self, BG, TEXT, TEXT_2, TEXT_3, light, semibold};
 use crate::{ffmpeg, paths, win};
@@ -168,7 +168,7 @@ const HERO_WIDTH: f32 = 118.0;
 pub fn run_compress(input: PathBuf, target_mb: f64, sounds: bool) -> Result<(), String> {
     sound::init(sounds);
     let name = input.file_name().unwrap_or_default().to_string_lossy().to_string();
-    let title = format!("{APP} — {name}");
+    let title = format!("{NAME} — {name}");
     #[cfg_attr(not(feature = "preview"), expect(unused_mut))]
     let mut options = native_options(&title, COMPRESS_SIZE);
     #[cfg(feature = "preview")]

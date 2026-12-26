@@ -4,6 +4,7 @@ The technical side of [comprimo](../README.md): how it picks quality and speed, 
 from, the sounds, the command line and how to build it.
 
 - [The progress window](#the-progress-window)
+- [The settings window](#the-settings-window)
 - [Haptics](#haptics)
 - [Speed](#speed)
 - [How it keeps quality as high as possible](#how-it-keeps-quality-as-high-as-possible)
@@ -19,14 +20,21 @@ across with a little spin and stack into a 4-row grid that fills from right to l
 column, bottom to top. When the last block lands, a scan runs across the finished grid, popping
 each column in turn, and the final size appears as it completes.
 
+## The settings window
+
+Installing, updating, settings and uninstalling all happen in one window (440 × 544) that never changes
+size. Its two sections close to one line and make room for each other, so up to 15 sizes fit without
+scrolling. Everything can be reached with the keyboard: `Tab` moves, `Enter` or `Space` presses, `↑` and
+`↓` change a size, `Esc` cancels. If Windows' **Animation effects** are off, nothing in it moves.
+
 ## Haptics
 
 comprimo gives dry, tactile sound feedback while it works (you can turn it off in settings → haptics):
 
 | Moment | Cue |
 |---|---|
-| Compression starts | two quick, dry taps |
-| A block lands | a tiny, dry tap, slightly different every time and panned to where it lands |
+| Compression or installing starts | two quick, dry taps |
+| A block lands (when installing: a column of blocks) | a tiny, dry tap, slightly different every time and panned to where it lands |
 | A column of 4 fills up | a slightly fuller tap, so the build has a tap-tap-tap-tock rhythm |
 | Came out too big, retrying | three quick falling clicks as the extra blocks drop away |
 | Done | the finishing scan: one click per column, rising in pitch from left to right, ending in a crisp snap |
@@ -109,8 +117,8 @@ missing.
 ```
 comprimo                                  open setup / settings
 comprimo compress [--size MB] <video>     compress (opens progress window)
-comprimo install [--quiet]
-comprimo uninstall [--quiet]
+comprimo install [--quiet]                installs right away, showing progress
+comprimo uninstall [--quiet]              asks first; Windows Settings starts this one
 comprimo sounds                           play every haptic sound
 ```
 
@@ -138,6 +146,13 @@ Requires [Rust](https://rustup.rs) (stable, MSVC toolchain).
 cargo build --release                           # → target\release\comprimo.exe
 cargo test                                      # unit tests
 cargo test --release -- --ignored --nocapture   # real encodes (needs ffmpeg on PATH)
+```
+
+To try a change next to an installed comprimo without touching it, build a preview. It has its own folder,
+registry names and right-click entry ("comprimo preview"), and uninstalls like the real one:
+
+```
+cargo build --release --features preview
 ```
 
 The slim ffmpeg is built on Linux (or WSL) with mingw-w64:
@@ -170,10 +185,13 @@ git push origin v0.1.1
 | `src/probe.rs` | Reads duration/resolution/rotation/audio from `ffmpeg -i` |
 | `src/ffmpeg.rs` | Finding or downloading ffmpeg |
 | `src/install.rs` | Registry: right-click menu and Apps & Features entry |
-| `src/ui.rs` | Progress window and settings window (egui) |
+| `src/ui.rs` | Progress window (egui) and background jobs |
+| `src/settings.rs` | Settings window: sizes, installing, updating and uninstalling |
+| `src/motion.rs` | Values that glide instead of jumping |
+| `src/preview.rs` | Scripted screenshots and recordings, only in preview builds |
 | `src/blocks.rs` | The block-building progress animation |
 | `src/theme.rs` | Colors, fonts and custom widgets |
 | `src/sound.rs` | Synthesized audio cues |
 | `src/icon.rs` | The app icon (a "c" made of blocks) and the menu glyphs, drawn in code |
 | `build.rs` | Embeds the icon and version info in the exe |
-| `src/win.rs` | Win32 helpers (clipboard, message boxes, job object, blocking game overlays) |
+| `src/win.rs` | Win32 helpers (clipboard, window icons and frame, message boxes, job object, blocking game overlays) |

@@ -71,7 +71,7 @@ folder.
 
 ## Make it yours
 
-Open **settings…** from the right-click menu to change the default size and to add, rename, resize
+Open **settings** from the right-click menu to change the default size and to add, rename, resize
 or remove your own sizes (up to 14). Changes save by themselves.
 
 <p align="center">

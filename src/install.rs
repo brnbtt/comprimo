@@ -43,7 +43,8 @@ pub fn plain_words(e: &io::Error) -> String {
     const LOCK_VIOLATION: i32 = 33;
     match e.raw_os_error() {
         Some(SHARING_VIOLATION | LOCK_VIOLATION) => {
-            format!("{NAME} is busy with a video. Try again when it’s done.")
+            // Its settings, or a video being compressed.
+            format!("Close {NAME}’s other window, then try again.")
         }
         _ if e.kind() == io::ErrorKind::StorageFull => "Your disk is full. Free some space, then try again.".into(),
         _ => format!("Windows didn’t let {NAME} save its files. Restart your PC, then try again."),

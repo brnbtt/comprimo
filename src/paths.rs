@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
-/// The name people read inside the app's own window.
+/// The name people read in the app's own windows.
 pub const NAME: &str = "comprimo";
 
-/// The name Windows knows the app by: install folder, registry keys, right-click menu, window titles.
+/// The name Windows knows the app by: install folder, registry keys, right-click menu.
 pub const APP: &str = if cfg!(feature = "preview") { "comprimo preview" } else { NAME };
 
 fn local_appdata() -> PathBuf {
